@@ -7,17 +7,14 @@
 #include <cstdint>  // for uint64_t
 #include <iostream>
 #include <map>
-#include <memory>
 #include <set>
 #include <string>
-#include <utility>
 #include <vector>
 
 class InttRawHit;
 class Packet;
 class PHCompositeNode;
 class intt_pool;
-class InttRawRepair;
 
 class SingleInttPoolInput : public SingleStreamingInput
 {
@@ -49,19 +46,27 @@ class SingleInttPoolInput : public SingleStreamingInput
 
   void streamingMode(const bool isStreaming);
   bool IsStreaming(int runnumber);
-  // Optional repair of the raw INTT words inside the decoder (see InttRawRepair.h).
-  // Off unless this is called. Call it before the run starts. One repair object can serve all servers:
-  //   auto repair = std::make_shared<InttStrobeRepairRaw>();
-  //   intt->SetRawRepair(repair);  // for each SingleInttPoolInput
-  void SetRawRepair(std::shared_ptr<InttRawRepair> r) { m_RawRepair = std::move(r); }
+
+  // Repair of the raw INTT words inside the decoder (see InttStrobeRepairRaw.h), off by default.
+  // Call it for each input before the run starts:
+  //   intt->SetStrobeRepair(true);
+  // Print("REPAIR") prints what it did.
+  void SetStrobeRepair(const bool b) { m_StrobeRepairFlag = b; }
+  // step 3 of the repair, on by default. It must be off for runs with only a few filled bunches.
+  void SetStrobeRepairStep3(const bool b) { m_StrobeRepairStep3Flag = b; }
 
  private:
+  void AddPoolHits(intt_pool *pool, uint64_t minBCO, int EventSequence);
+  void FlushStrobeRepair(uint64_t minBCO);
+
   unsigned int m_NumSpecialEvents{0};
   unsigned int m_BcoRange{0};
   unsigned int m_NegativeBco{0};
   int m_SavedRunNumber{0};
   int m_StreamingFlag{InttStreamingMode::UNDEFINED};
   bool m_SkipEarlyEvents{true};
+  bool m_StrobeRepairFlag{false};
+  bool m_StrobeRepairStep3Flag{true};
   std::array<uint64_t, 14> m_PreviousClock{};
   std::array<uint64_t, 14> m_Rollover{};
   std::map<uint64_t, std::set<int>> m_BeamClockFEE;
@@ -70,7 +75,6 @@ class SingleInttPoolInput : public SingleStreamingInput
   std::set<uint64_t> m_BclkStack;
 
   std::map<int, intt_pool *> poolmap;
-  std::shared_ptr<InttRawRepair> m_RawRepair;
 };
 
 #endif

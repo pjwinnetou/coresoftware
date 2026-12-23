@@ -1,5 +1,5 @@
 #include "intt_pool.h"
-#include "InttRawRepair.h"
+#include "InttStrobeRepairRaw.h"
 
 #include <Event/packet.h>
 
@@ -540,11 +540,40 @@ int intt_pool::intt_decode ()
 
   currentpos = index;
 
-  if (m_raw_repair)
+  if (m_strobe_repair)
   {
-    m_raw_repair->Process(_myPacketid, fee_data, MAX_FEECOUNT);
+    m_strobe_repair->Process(fee_data);
   }
+  return decode_fee_data();
+}
 
+void intt_pool::SetStrobeRepair(std::unique_ptr<InttStrobeRepairRaw> repair)
+{
+  static_assert(InttStrobeRepairRaw::NFEE == MAX_FEECOUNT);
+  m_strobe_repair = std::move(repair);
+}
+
+int intt_pool::FlushStrobeRepair()
+{
+  if (!m_strobe_repair)
+  {
+    return 0;
+  }
+  _is_decoded = 1;  // the hits of the flush are read without another decoder call
+  m_strobe_repair->Flush(fee_data);
+  return decode_fee_data();
+}
+
+void intt_pool::PrintStrobeRepair() const
+{
+  if (m_strobe_repair)
+  {
+    m_strobe_repair->Print("packet " + std::to_string(_myPacketid));
+  }
+}
+
+int intt_pool::decode_fee_data ()
+{
 
   // for ( int j = 0;  j <  fee_data[0].size(); j++)
   //   {

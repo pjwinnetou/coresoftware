@@ -1,192 +1,144 @@
-// InttStrobeRepairRaw: INTT raw-hit repair (steps 1, 2, 3 of InttStrobeRepair.h) inside the decoder.
-// intt_pool::intt_decode calls Process once per decode call with the words of the 14 half-ladders
-// (FELIX channels) of one server. The repair keeps the words it cannot finish yet and gives back
-// only whole strobes that are ready.
+// InttStrobeRepairRaw: repair of the raw INTT words of one server inside the decoder, with the
+// steps 1, 2 and 3 of InttStrobeRepair.h. intt_pool gives it the words of the 14 half-ladders
+// (FELIX channels) of its server before they are decoded. The repair keeps the words it cannot
+// finish yet and gives back only whole strobes.
 //
-// Order of work for each half-ladder and strobe S:
-//   step 1  when the half-ladder has 2 hit words after S (or has sent no hit word for m_wait strobes):
-//           busy channels, repeated FPHX_BCO counts, pairs -> state, repeated first word, step 1.
-//           S is complete when the next strobe with hit words of the half-ladder is done (state -1
-//           puts the first word of that strobe into S).
-//   step 2  for a strobe BCO b, when b is complete on all half-ladders of the server.
-//           Counts of other half-ladders: the 13 others of the same server.
-//   step 3  and release of strobe c when step 2 is done for c + 120.
-// Start of the job: the first m_learn strobes of the server are held. They find the first state of
-// each half-ladder (as the 50-event learning pass of InttRepairReco), then they are repaired.
+// Switch it on in a macro, for each input (it is off by default):
+//   auto *intt = new SingleInttPoolInput("INTT_0");
+//   intt->SetStrobeRepair(true);
 //
-// Switch it on in a macro (one object serves all servers; the decoder is unchanged without it):
-//   auto repair = std::make_shared<InttStrobeRepairRaw>();
-//   for each server s:
-//     auto *intt = new SingleInttPoolInput("INTT_" + std::to_string(s));
-//     intt->SetRawRepair(repair);
-//   ...
-//   se->run(nevents);
-//   repair->Print();  // counters
+// Order of work for each half-ladder and strobe:
+//   step 1  when the half-ladder has 2 hit words after the strobe, or has sent none for WAIT_STROBES
+//           strobes. The strobe is complete when the next strobe with hit words has done step 1:
+//           in state -1 the first word of that strobe belongs to this one.
+//   step 2  for all half-ladders together, when the strobe is complete on all of them. The other
+//           half-ladders that step 2 looks at are the 13 others of the same server.
+//   step 3  when step 2 is done for the next strobe. Then the strobe goes to the decoder.
+// At the start the first LEARN_STROBES strobes are held. They give the first state of each half-ladder.
+// At the end of the data Flush gives back the strobes that are still held.
 #ifndef FUN4ALLRAW_INTTSTROBEREPAIRRAW_H
 #define FUN4ALLRAW_INTTSTROBEREPAIRRAW_H
 
-#include "InttRawRepair.h"
 #include "InttStrobeRepair.h"
 
 #include <array>
 #include <bitset>
+#include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <deque>
-#include <fstream>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 
-class InttStrobeRepairRaw : public InttRawRepair
+class InttStrobeRepairRaw
 {
  public:
-  static const int NFEE = 14;
+  static constexpr int NFEE = 14;  // half-ladders of one server
 
-  InttStrobeRepairRaw() = default;
-  ~InttStrobeRepairRaw() override;
-  InttStrobeRepairRaw(const InttStrobeRepairRaw &) = delete;
-  InttStrobeRepairRaw &operator=(const InttStrobeRepairRaw &) = delete;
-  InttStrobeRepairRaw(InttStrobeRepairRaw &&) = delete;
-  InttStrobeRepairRaw &operator=(InttStrobeRepairRaw &&) = delete;
+  // words: NFEE vectors, words[fee] has the new words of half-ladder fee. On return it has only whole
+  // strobes that are ready to decode (header, BCO word, event counter word, hit words, footer).
+  void Process(std::vector<unsigned int> *words);
+  // end of the data: words gets all strobes that are still held
+  void Flush(std::vector<unsigned int> *words);
 
-  void Process(int packet_id, std::vector<unsigned int> *words, int nfee) override;
-
-  void SetDoStep1(const bool b) { m_do_step1 = b; }
-  void SetDoStep2(const bool b) { m_do_step2 = b; }
+  // step 3 must be off for runs with only a few filled bunches (see InttStrobeRepair.h)
   void SetDoStep3(const bool b) { m_do_step3 = b; }
-  void SetLearnStrobes(const int n) { m_learn = n; }
-  void SetWaitStrobes(const int n) { m_wait = n; }
-  void SetFallbackStrobes(const int n) { m_fallback = n; }  // 0: no fallback
-  // for tests: the state of one half-ladder is fixed (packet 3001..3008, fee 0..13, state -1, 0, +1)
-  void SetFixedState(const int packet, const int fee, const int state) { m_fixed[packet * 100 + fee] = state; }
-  // for tests: write the words given to Process for one packet, for the first ncalls calls
-  void SetDump(int packet, const std::string &file, int ncalls);
 
-  void Print() const;
-  void WriteText(const std::string &file) const;  // counters per half-ladder, and how long strobes are held
-  // log of state changes, dropped first words and step 3 changes, one line each
-  void SetLog(const std::string &file);
+  void Print(const std::string &name) const;
 
  private:
+  static constexpr uint64_t STROBE = 120;  // length of a strobe in BCOs
+  static constexpr size_t LEARN_STROBES = 300;
+  static constexpr uint64_t WAIT_STROBES = 10;
+  // a half-ladder this many strobes behind the latest strobe of the server is not waited for
+  static constexpr uint64_t MAX_LAG_STROBES = 40;
+
   struct Strobe
   {
-    uint64_t bco{0};  // unwrapped 40-bit BCO
-    uint32_t hdr{0};
-    uint32_t bcow{0};
-    uint32_t evc{0};
-    std::vector<uint32_t> raw;  // hit words as read
-    std::vector<uint32_t> w;    // hit words of this strobe after steps 1 and 2
-    std::vector<char> hot;      // same size as w: busy channel, as known when the word was put in w
-    bool s1{false};             // step 1 of its own words done
-    bool complete{false};       // no step-1 hit can come into it any more
-    bool made{false};           // made by step 2, not in the data
+    uint64_t bco{0};  // 40-bit BCO plus the rollovers
+    uint32_t event_counter{0};
+    std::vector<uint32_t> raw_words;  // hit words as read
+    std::vector<uint32_t> words;      // hit words after steps 1 and 2
+    std::vector<char> hot;            // for each of words: 1 for a busy channel
+    bool learned{false};              // learn has counted its raw words for the repeated FPHX_BCO
+    bool step1_done{false};
+    bool complete{false};  // step 1 of the next strobe cannot add a word any more
   };
 
   struct HalfLadder
   {
-    std::vector<uint32_t> buf;  // words not parsed yet
-    bool active{false};
-    uint64_t last_bco{0};  // latest parsed strobe
-    uint64_t last_raw{0};
-    uint64_t wrap{0};
-    std::deque<Strobe> q;  // parsed strobes not released, in BCO order
+    std::vector<uint32_t> buffer;       // words of a strobe that is not whole yet
+    std::vector<uint32_t> bad_strobes;  // strobes with a bad BCO, given back unchanged
+    std::deque<Strobe> strobes;         // whole strobes that are held, in BCO order
 
-    bool have_prev{false};  // last hit word before the strobes not yet done (step 1, pairs)
-    uint32_t prev_word{0};
-    uint64_t prev_bco{0};
+    bool active{false};  // a strobe was read
+    uint64_t last_bco{0};
+    uint64_t last_raw_bco{0};
+    uint64_t rollover{0};
 
-    inttrepair::StateTracker tracker;
-    inttrepair::StateTracker m2;  // state finder from the first strobe, never reset (only counted)
-    inttrepair::HotFinder hot;
-    inttrepair::RepeatFinder repeat;
-    inttrepair::RepeatedFphx rfphx;  // repeated FPHX_BCO for the pairs of step 1, counted at step 1
-    bool rfphx_any{false};
-    uint64_t rfphx_last{0};
-    inttrepair::RepeatedFphx rel;  // step 3, counted at the release of each strobe
-    bool rel_any{false};
-    uint64_t rel_last{0};
-    int first_state{9};
-    int state{9};
-    int logged_state{99};
-    int logged_v{-2};
-    int logged_all{-1};
+    // step 1
+    inttrepair::StateTracker state;
+    inttrepair::HotFinder hot_channels;
+    inttrepair::RepeatFinder first_words;
+    inttrepair::RepeatedFphx repeated_step1;  // repeated FPHX_BCO, counted when a strobe does step 1
+    bool have_last_word{false};               // the last hit word before the next strobe that does step 1
+    uint32_t last_word{0};
 
-    bool have_stay{false};  // step 2: words that stayed in the last strobe with hits
+    // step 2: the words that stayed in the last strobe with hit words
+    std::vector<uint32_t> stay_words;
     uint64_t stay_bco{0};
-    std::vector<uint32_t> stay;
 
-    // counters
-    long n_strobe{0};
-    long n_empty{0};
-    long n_endhdr{0};
-    long n_skip{0};
-    long n_done{0};          // strobes done by step 1
-    long m2_strobe{-1};      // strobes done by step 1 when m2 first knew the state
-    long m2_nonempty{-1};
-    long n_done_nonempty{0};
-    int m2_state{9};
-    long n_in{0};
-    long n_out{0};
-    long n_retimed{0};
-    long n_nopartner_start{0};
-    long n_nopartner_wait{0};
-    long n_lost{0};
-    long n_moved{0};
-    long n_restored{0};
-    std::array<long, 5> n_rule{};
-    long n_rm_value{0};
-    long n_rm_all{0};
-    long n_unknown{0};  // hit words done in state 9
-    long n_fallback{0};
-    long n_badbco{0};        // strobes with a BCO far from the server (bad header): words passed on unchanged
-    long n_badbco_words{0};
-    std::vector<uint32_t> bad_out;  // words of those strobes, put out at the next release
+    // step 3
+    inttrepair::RepeatedFphx repeated_step3;  // repeated FPHX_BCO, counted when a strobe goes to the decoder
   };
 
-  struct Server
+  struct Counters
   {
-    std::array<HalfLadder, NFEE> hl;
-    bool learned{false};
-    std::set<uint64_t> learn_bcos;
-    bool any_s2{false};
-    uint64_t s2_done{0};
-    // per strobe BCO: half-ladders with a word at each FPHX_BCO after step 1 (busy channels not counted)
-    std::map<uint64_t, std::array<std::bitset<NFEE>, 128>> seen;
-    uint64_t max_bco{0};
-    long n_calls{0};
-    std::map<long, long> lag;   // latest strobe of the most advanced half-ladder minus the least, in strobes, at the end of each call
-    std::map<long, long> hold;  // strobes between the latest parsed strobe of the server and each released strobe
+    long strobes{0};
+    long bad_strobes{0};
+    long words_in{0};
+    long words_out{0};
+    long step1_changed{0};
+    long step1_no_partner{0};
+    long step1_repeated{0};
+    std::array<long, 5> step2_moved{};  // by rule 1-4
+    long step2_restored{0};
+    long step3_value{0};
+    long step3_all{0};
   };
 
-  void process_words(int packet_id, std::vector<unsigned int> *words, int nfee);
-  void parse(HalfLadder &h, uint64_t ref);
-  void learn(Server &s) const;
-  bool step1_ready(const Server &s, const HalfLadder &h, size_t k, std::vector<uint32_t> &after) const;
-  void step1(int packet, int fee, Server &s, HalfLadder &h, size_t k, const std::vector<uint32_t> &after, bool timeout);
-  uint64_t frontier(const Server &s, const HalfLadder &h) const;
-  void step2(Server &s, uint64_t b);
-  void release(Server &s, HalfLadder &h, uint64_t upto, std::vector<unsigned int> &out);
-  Strobe *find(HalfLadder &h, uint64_t bco);
-  Strobe &find_or_make(HalfLadder &h, uint64_t bco, const Strobe &like);
+  // for each FPHX_BCO the half-ladders that have a hit word with it
+  using FphxMap = std::array<std::bitset<NFEE>, 128>;
 
-  bool m_do_step1{true};
-  bool m_do_step2{true};
+  void read_strobes(HalfLadder &hl);
+  void add_strobe(HalfLadder &hl, size_t begin, size_t end);
+  void learn();
+  void repair(std::vector<unsigned int> *words, bool end_of_data);
+
+  void step1_ready_strobes(HalfLadder &hl, bool end_of_data);
+  void step1(HalfLadder &hl, size_t index, const std::vector<uint32_t> &next_words);
+  static void update_state(HalfLadder &hl, const std::vector<uint32_t> &raw_words, const std::vector<uint32_t> &next_words);
+  void step1_late_timing(Strobe &strobe, const std::vector<uint32_t> &next_words);
+  void step1_early_timing(HalfLadder &hl, Strobe &strobe, Strobe *previous, bool first_word_repeated);
+
+  void step2(uint64_t bco);
+  void move_words(HalfLadder &hl, Strobe &strobe, const inttrepair::Context &context);
+
+  void step3(HalfLadder &hl, Strobe &strobe);
+  void release(HalfLadder &hl, std::vector<unsigned int> &out);
+
+  uint64_t reached_bco(const HalfLadder &hl) const;
+  uint64_t complete_bco() const;
+
   bool m_do_step3{true};
-  int m_learn{300};
-  int m_wait{10};
-  int m_fallback{40};
-  std::map<int, int> m_fixed;
-  std::map<int, Server> m_servers;
-
-  std::ofstream m_log;
-  int m_log_packet{0};
-  int m_log_fee{0};
-  int m_dump_packet{-1};
-  int m_dump_calls{0};
-  int m_dump_done{0};
-  FILE *m_dump{nullptr};
+  bool m_learned{false};
+  std::set<uint64_t> m_learn_bcos;
+  uint64_t m_max_bco{0};    // latest strobe of the server
+  uint64_t m_step2_bco{0};  // step 2 is done up to this BCO
+  std::map<uint64_t, FphxMap> m_fphx_maps;
+  std::array<HalfLadder, NFEE> m_half_ladders;
+  Counters m_counters;
 };
 
 #endif  // FUN4ALLRAW_INTTSTROBEREPAIRRAW_H

@@ -11,10 +11,9 @@
 #include <memory>
 #include <set>
 #include <string>
-#include <utility>
 #include <vector>
 
-class InttRawRepair;
+class InttStrobeRepairRaw;
 
 class  intt_pool  {
 
@@ -54,12 +53,17 @@ public:
   void Verbosity(const int i) {verbosity = i;}
   void Name(const std::string &n) {name = n;}
   const std::string &Name() const {return name;}
-  // optional repair of the raw words before they are decoded; none (nullptr) by default
-  void SetRawRepair(std::shared_ptr<InttRawRepair> r) { m_raw_repair = std::move(r); }
+
+  // optional repair of the raw words before they are decoded; there is none by default
+  void SetStrobeRepair(std::unique_ptr<InttStrobeRepairRaw> repair);
+  // at the end of the data: decode the strobes that the repair still holds
+  int FlushStrobeRepair();
+  void PrintStrobeRepair() const;
 
 
 protected:
   int intt_decode ();
+  int decode_fee_data ();
 
   int intt_decode_hitlist (std::vector<unsigned int> & /*hitlist*/ , const int /*fee*/);
 
@@ -114,7 +118,7 @@ protected:
 
 
  private:
-  std::shared_ptr<InttRawRepair> m_raw_repair;
+  std::unique_ptr<InttStrobeRepairRaw> m_strobe_repair;
 };
 
  
