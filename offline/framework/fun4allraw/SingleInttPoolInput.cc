@@ -1,5 +1,6 @@
 #include "SingleInttPoolInput.h"
 #include "intt_pool.h"
+#include "InttRawRepair.h"
 
 #include "Fun4AllStreamingInputManager.h"
 #include "InputManagerType.h"
@@ -158,6 +159,7 @@ void SingleInttPoolInput::FillPool(const uint64_t minBCO)
           std::cout << "starting new intt pool for packet " << pkt->getIdentifier() << std::endl;
         }
         poolmap[pkt->getIdentifier()] = new intt_pool(1000, 100);
+        poolmap[pkt->getIdentifier()]->SetRawRepair(m_RawRepair);
         poolmap[pkt->getIdentifier()]->Verbosity(Verbosity());
         poolmap[pkt->getIdentifier()]->Name(std::to_string(pkt->getIdentifier()));
       }

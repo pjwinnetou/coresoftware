@@ -1,4 +1,5 @@
 #include "intt_pool.h"
+#include "InttRawRepair.h"
 
 #include <Event/packet.h>
 
@@ -538,6 +539,11 @@ int intt_pool::intt_decode ()
   //coutfl << "payload_length; " << payload_length << " index: " << index << std::endl;
 
   currentpos = index;
+
+  if (m_raw_repair)
+  {
+    m_raw_repair->Process(_myPacketid, fee_data, MAX_FEECOUNT);
+  }
 
 
   // for ( int j = 0;  j <  fee_data[0].size(); j++)

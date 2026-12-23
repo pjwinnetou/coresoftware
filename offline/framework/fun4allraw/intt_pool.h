@@ -8,10 +8,13 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
+class InttRawRepair;
 
 class  intt_pool  {
 
@@ -51,6 +54,8 @@ public:
   void Verbosity(const int i) {verbosity = i;}
   void Name(const std::string &n) {name = n;}
   const std::string &Name() const {return name;}
+  // optional repair of the raw words before they are decoded; none (nullptr) by default
+  void SetRawRepair(std::shared_ptr<InttRawRepair> r) { m_raw_repair = std::move(r); }
 
 
 protected:
@@ -107,6 +112,9 @@ protected:
   // a list of BCOs with data belonging to a given FEE
   std::map<unsigned int, std::set<unsigned long long>> BCOs_by_FEE;
 
+
+ private:
+  std::shared_ptr<InttRawRepair> m_raw_repair;
 };
 
  

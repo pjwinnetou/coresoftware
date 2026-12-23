@@ -7,14 +7,17 @@
 #include <cstdint>  // for uint64_t
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 class InttRawHit;
 class Packet;
 class PHCompositeNode;
 class intt_pool;
+class InttRawRepair;
 
 class SingleInttPoolInput : public SingleStreamingInput
 {
@@ -46,6 +49,11 @@ class SingleInttPoolInput : public SingleStreamingInput
 
   void streamingMode(const bool isStreaming);
   bool IsStreaming(int runnumber);
+  // Optional repair of the raw INTT words inside the decoder (see InttRawRepair.h).
+  // Off unless this is called. Call it before the run starts. One repair object can serve all servers:
+  //   auto repair = std::make_shared<InttStrobeRepairRaw>();
+  //   intt->SetRawRepair(repair);  // for each SingleInttPoolInput
+  void SetRawRepair(std::shared_ptr<InttRawRepair> r) { m_RawRepair = std::move(r); }
 
  private:
   unsigned int m_NumSpecialEvents{0};
@@ -62,6 +70,7 @@ class SingleInttPoolInput : public SingleStreamingInput
   std::set<uint64_t> m_BclkStack;
 
   std::map<int, intt_pool *> poolmap;
+  std::shared_ptr<InttRawRepair> m_RawRepair;
 };
 
 #endif

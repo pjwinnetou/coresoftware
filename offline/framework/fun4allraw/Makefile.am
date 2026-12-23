@@ -21,6 +21,7 @@ pkginclude_HEADERS = \
   Fun4AllTriggeredInputManager.h \
   intt_pool.h \
   InputManagerType.h \
+  InttRawRepair.h \
   InttRepairReco.h \
   InttStrobeRepair.h \
   MicromegasBcoMatchingInformation.h\
