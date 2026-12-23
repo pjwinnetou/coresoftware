@@ -132,6 +132,12 @@ void SingleInttPoolInput::FillPool(const uint64_t minBCO)
           {
             continue;
           }
+          // a BCO far after minBCO comes from a bad FEE header (seen: 0xfb00000001 in run 79516).
+          // It must not end the skip of the early events.
+          if (minBCO > 0 && bco > minBCO + (1ULL << 24U))
+          {
+            continue;
+          }
           m_SkipEarlyEvents = false;
         }
       }
